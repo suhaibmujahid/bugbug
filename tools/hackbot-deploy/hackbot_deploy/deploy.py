@@ -11,7 +11,9 @@ table) or ``services/<name>`` (a Cloud Run service, with its own
 ``cloudbuild.yaml``).
 
 An agent deploy puts its images on the Cloud Run Job of every
-``cloud_run_job`` runner.
+``cloud_run_job`` runner. A ``cloud_batch`` runner has no lasting resource to
+update: the API starts each Batch job from the images in the deployment record,
+so writing the record is what deploys it.
 
 The gate, for agents. Every agent image carries the ``config_hash`` of the
 shape it was built for (the ``hackbot.config_hash`` label), and every
@@ -377,6 +379,10 @@ def _job_runners(
         (r for r in runners if r["runtime"] == "cloud_run_job"),
         key=lambda r: (r["name"] != DEFAULT_RUNNER, r["name"]),
     )
+    if not jobs:
+        raise DeployError(
+            f"{agent} has no cloud_run_job runner; deploying an agent without one isn't supported yet"
+        )
     return {env.job_name(agent, r["name"]): r for r in jobs}
 
 
@@ -407,8 +413,8 @@ def _required_containers(
 ) -> set[str]:
     """The images a deploy must be given: one build serves every runner.
 
-    A broker on any runner needs the broker image. An applied.json from
-    before runners doesn't say, so its Job does.
+    A broker on any runner, a Batch one included, needs the broker image. An
+    applied.json from before runners doesn't say, so its Job does.
     """
     if "runner" in applied:
         has_broker = any("broker" in r for r in applied["runner"])
@@ -494,7 +500,8 @@ def deploy_agent(
 
     ``images`` maps container name to image digest: ``agent``, plus ``broker``
     for agents with a broker on any runner. They go on the Job of every
-    ``cloud_run_job`` runner, and into the record. With ``rollback``, leave
+    ``cloud_run_job`` runner, and into the record, which is where the API
+    takes a ``cloud_batch`` runner's images from. With ``rollback``, leave
     ``images`` out to go back to the deployment before the current one.
     """
     if rollback and images is not None:
